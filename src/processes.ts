@@ -3,10 +3,12 @@ import { stat } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { parseProcessSamples, parseProcessTerminalDevices } from './model';
 
-export function executeProcess(file: string, args: string[], signal: AbortSignal): Promise<string> {
+const WINDOWS_PROCESS_TIMEOUT_MS = 12_000;
+
+export function executeProcess(file: string, args: string[], signal: AbortSignal, timeoutMs = 4_000): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(file, args, {
-      maxBuffer: 4 * 1024 * 1024, timeout: 4_000, signal,
+      maxBuffer: 4 * 1024 * 1024, timeout: timeoutMs, signal,
       env: { ...process.env, LC_ALL: 'C' },
     }, (error, stdout) => {
       if (error) reject(error);
@@ -19,7 +21,7 @@ export async function readProcessIdentity(processId: number, signal: AbortSignal
   if (!Number.isSafeInteger(processId) || processId <= 0) throw new Error('Invalid process ID');
   const started = process.platform === 'win32'
     ? await executeProcess('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      `(Get-CimInstance Win32_Process -Filter 'ProcessId = ${processId}').CreationDate.ToUniversalTime().ToString('o')`], signal)
+      `(Get-CimInstance Win32_Process -Filter 'ProcessId = ${processId}').CreationDate.ToUniversalTime().ToString('o')`], signal, WINDOWS_PROCESS_TIMEOUT_MS)
     : await executeProcess('ps', ['-p', String(processId), '-o', 'lstart='], signal);
   if (!started.trim()) throw new Error('Process no longer exists');
   return `${hostname()}:${processId}:${started.trim()}`;
@@ -29,7 +31,7 @@ export async function readProcessSamples(signal: AbortSignal) {
   const windows = process.platform === 'win32';
   const output = windows
     ? await executeProcess('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.KernelModeTime + $_.UserModeTime)" }'], signal)
+      'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.KernelModeTime + $_.UserModeTime)" }'], signal, WINDOWS_PROCESS_TIMEOUT_MS)
     : await executeProcess('ps', ['-axo', 'pid=,ppid=,time='], signal);
   return parseProcessSamples(output, windows);
 }
